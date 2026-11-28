@@ -401,7 +401,7 @@ bool connectToGoggles() {
       }
 
       // Request high MTU
-      bleClient->setMTU(517);
+      bleClient->exchangeMTU();  // MTU 517 is set globally with NimBLEDevice::setMTU()
 
       // Get HUD service
       NimBLERemoteService* svc = bleClient->getService(HUD_SVC);
