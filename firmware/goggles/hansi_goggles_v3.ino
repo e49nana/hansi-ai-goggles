@@ -87,8 +87,9 @@ enum VoiceState { VS_IDLE=0, VS_LISTENING, VS_RECORDING, VS_SENDING, VS_PROCESSI
 #define VAD_MAX_SPEECH_MS   15000     // maximum recording duration (15s)
 
 // ─── AUDIO RING BUFFER ──────────────────────────────────────
-#define RING_BUFFER_SIZE    (16000 * 16)  // 16 seconds at 16kHz (256KB)
-int16_t ringBuffer[RING_BUFFER_SIZE];
+#define RING_BUFFER_SIZE    (16000 * 16)  // 16 s at 16 kHz = 256,000 samples (512 KB)
+// Too large for internal DRAM: allocated in PSRAM by initMic().
+int16_t* ringBuffer = nullptr;
 volatile uint32_t ringWritePos = 0;
 volatile uint32_t speechStartPos = 0;
 volatile uint32_t speechSamples = 0;
@@ -179,6 +180,12 @@ bool initCamera() {
 
 // ─── MICROPHONE INIT ─────────────────────────────────────────
 bool initMic() {
+  ringBuffer = (int16_t*)ps_malloc(RING_BUFFER_SIZE * sizeof(int16_t));
+  if (!ringBuffer) {
+    Serial.println("[MIC] No PSRAM for the 512 KB audio buffer: voice disabled");
+    return false;
+  }
+
   i2s_config_t cfg = {
     .mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_RX | I2S_MODE_PDM),
     .sample_rate = 16000,
@@ -366,6 +373,7 @@ void notifyVoiceState() {
 
 // ─── AUDIO CAPTURE TASK ──────────────────────────────────────
 void captureAudio() {
+  if (!ringBuffer) return;  // initMic() failed: no audio buffer
   int16_t frame[VAD_FRAME_SIZE];
   size_t bytesRead = 0;
 
