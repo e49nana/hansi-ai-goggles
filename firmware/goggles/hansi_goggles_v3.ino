@@ -25,6 +25,7 @@
  */
 
 #include <NimBLEDevice.h>
+#include <set>
 #include "esp_camera.h"
 #include <driver/i2s.h>
 
@@ -122,6 +123,23 @@ NimBLECharacteristic* hudText   = nullptr;
 NimBLECharacteristic* hudMode   = nullptr;
 NimBLECharacteristic* hudStat   = nullptr;
 NimBLECharacteristic* hudAlert  = nullptr;
+
+// NimBLE-Arduino 2.x removed NimBLECharacteristic::getSubscribedCount().
+// Count subscribers from onSubscribe instead: NimBLE reports subValue = 0
+// both when a client unsubscribes and when it disconnects.
+class SubscriberCounter : public NimBLECharacteristicCallbacks {
+ public:
+  void onSubscribe(NimBLECharacteristic*, NimBLEConnInfo& info, uint16_t subValue) override {
+    if (subValue) handles.insert(info.getConnHandle());
+    else handles.erase(info.getConnHandle());
+  }
+  size_t count() const { return handles.size(); }
+
+ private:
+  std::set<uint16_t> handles;
+};
+
+SubscriberCounter subsAudio, subsVoice, subsVoiceCtl, subsHudMode, subsHudStat;
 
 // ─── CAMERA INIT ─────────────────────────────────────────────
 bool initCamera() {
@@ -250,7 +268,7 @@ void processVAD(int16_t* frame, int frameSize) {
 
 // ─── VOICE RECORDING SEND ────────────────────────────────────
 void sendVoiceRecording() {
-  if (speechSamples == 0 || !charVoice || charVoice->getSubscribedCount() == 0) return;
+  if (speechSamples == 0 || !charVoice || subsVoice.count() == 0) return;
 
   voiceState = VS_SENDING;
   notifyVoiceState();
@@ -334,7 +352,7 @@ void sendVoiceRecording() {
 
 // ─── VOICE STATE NOTIFICATION ────────────────────────────────
 void notifyVoiceState() {
-  if (!charVoiceCtl || charVoiceCtl->getSubscribedCount() == 0) return;
+  if (!charVoiceCtl || subsVoiceCtl.count() == 0) return;
 
   uint8_t stateBuf[4] = {
     (uint8_t)voiceState,
@@ -401,7 +419,7 @@ void captureAudio() {
 
     case VM_CONTINUOUS:
       // Stream raw audio for Babel mode
-      if (charAudio && charAudio->getSubscribedCount() > 0) {
+      if (charAudio && subsAudio.count() > 0) {
         charAudio->setValue((uint8_t*)frame, bytesRead);
         charAudio->notify();
       }
@@ -463,7 +481,7 @@ class CmdCallbacks : public NimBLECharacteristicCallbacks {
     Serial.printf("[CMD] 0x%02X → Mode:%d Voice:%d\n", cmd, currentMode, voiceMode);
 
     // Relay mode to HUD
-    if (hudMode && hudMode->getSubscribedCount() > 0) {
+    if (hudMode && subsHudMode.count() > 0) {
       uint8_t m = (uint8_t)currentMode;
       hudMode->setValue(&m, 1);
       hudMode->notify();
@@ -491,11 +509,14 @@ void initBLE() {
   charImgData  = svc->createCharacteristic(CHAR_IMG_DATA_UUID,  NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
   charImgSize  = svc->createCharacteristic(CHAR_IMG_SIZE_UUID,  NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
   charAudio    = svc->createCharacteristic(CHAR_AUDIO_UUID,     NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+  charAudio->setCallbacks(&subsAudio);
   charCmd      = svc->createCharacteristic(CHAR_CMD_UUID,       NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
   charCmd->setCallbacks(new CmdCallbacks());
   charStatus   = svc->createCharacteristic(CHAR_STATUS_UUID,    NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
   charVoice    = svc->createCharacteristic(CHAR_VOICE_UUID,     NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+  charVoice->setCallbacks(&subsVoice);
   charVoiceCtl = svc->createCharacteristic(CHAR_VOICE_CTL_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::WRITE);
+  charVoiceCtl->setCallbacks(&subsVoiceCtl);
   svc->start();
 
   // HUD relay service
@@ -503,7 +524,9 @@ void initBLE() {
   hudText  = hud->createCharacteristic(HUD_CHAR_TEXT_UUID,  NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::WRITE);
   hudText->setCallbacks(new HudTextCallbacks());
   hudMode  = hud->createCharacteristic(HUD_CHAR_MODE_UUID,  NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+  hudMode->setCallbacks(&subsHudMode);
   hudStat  = hud->createCharacteristic(HUD_CHAR_STAT_UUID,  NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+  hudStat->setCallbacks(&subsHudStat);
   hudAlert = hud->createCharacteristic(HUD_CHAR_ALRT_UUID,  NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::WRITE);
   hud->start();
 
@@ -511,7 +534,7 @@ void initBLE() {
   NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
   adv->addServiceUUID(GOGGLES_SVC_UUID);
   adv->addServiceUUID(HUD_SVC_UUID);
-  adv->setScanResponse(true);
+  adv->enableScanResponse(true);
   adv->start();
 
   Serial.println("[BLE] Ready (Goggles + HUD + Voice)");
@@ -566,7 +589,7 @@ void sendStatus() {
   charStatus->notify();
 
   // HUD status
-  if (hudStat && hudStat->getSubscribedCount() > 0) {
+  if (hudStat && subsHudStat.count() > 0) {
     uint8_t hs[3] = { batteryPercent, (uint8_t)currentMode, (uint8_t)voiceState };
     hudStat->setValue(hs, 3);
     hudStat->notify();
@@ -650,7 +673,7 @@ void handleButton() {
       else if (currentMode == MODE_BABEL) voiceMode = VM_CONTINUOUS;
 
       Serial.printf("[BTN] Mode: %d\n", currentMode);
-      if (hudMode && hudMode->getSubscribedCount() > 0) {
+      if (hudMode && subsHudMode.count() > 0) {
         uint8_t m = (uint8_t)currentMode;
         hudMode->setValue(&m, 1);
         hudMode->notify();
