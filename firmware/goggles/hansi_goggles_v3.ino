@@ -364,7 +364,7 @@ void notifyVoiceState() {
   uint8_t stateBuf[4] = {
     (uint8_t)voiceState,
     (uint8_t)voiceMode,
-    vadSpeechDetected ? 1 : 0,
+    (uint8_t)(vadSpeechDetected ? 1 : 0),
     (uint8_t)min(vadEnergySmooth / 10.0f, 255.0f),  // audio level 0-255
   };
   charVoiceCtl->setValue(stateBuf, 4);
@@ -525,7 +525,6 @@ void initBLE() {
   charVoice->setCallbacks(&subsVoice);
   charVoiceCtl = svc->createCharacteristic(CHAR_VOICE_CTL_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::WRITE);
   charVoiceCtl->setCallbacks(&subsVoiceCtl);
-  svc->start();
 
   // HUD relay service
   NimBLEService* hud = srv->createService(HUD_SVC_UUID);
@@ -536,7 +535,6 @@ void initBLE() {
   hudStat  = hud->createCharacteristic(HUD_CHAR_STAT_UUID,  NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
   hudStat->setCallbacks(&subsHudStat);
   hudAlert = hud->createCharacteristic(HUD_CHAR_ALRT_UUID,  NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::WRITE);
-  hud->start();
 
   // Advertise
   NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
