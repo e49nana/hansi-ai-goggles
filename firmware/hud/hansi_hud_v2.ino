@@ -383,11 +383,11 @@ bool connectToGoggles() {
 
   NimBLEScan* scan = NimBLEDevice::getScan();
   scan->setActiveScan(true);
-  NimBLEScanResults results = scan->start(5);
+  NimBLEScanResults results = scan->getResults(5000);  // blocking scan, 5 s (2.x: milliseconds)
 
   for (int i = 0; i < results.getCount(); i++) {
-    NimBLEAdvertisedDevice dev = results.getDevice(i);
-    if (dev.getName() == "HansiGoggles") {
+    const NimBLEAdvertisedDevice* dev = results.getDevice(i);
+    if (dev->getName() == "HansiGoggles") {
       Serial.println("[BLE] Found HansiGoggles!");
 
       if (!bleClient) {
@@ -395,13 +395,12 @@ bool connectToGoggles() {
         bleClient->setClientCallbacks(new HudClientCallbacks());
       }
 
-      if (!bleClient->connect(&dev)) {
+      if (!bleClient->connect(dev)) {
         Serial.println("[BLE] Connect failed");
         return false;
       }
 
-      // Request high MTU
-      bleClient->setMTU(517);
+      // connect() already exchanges the MTU (517, set with NimBLEDevice::setMTU)
 
       // Get HUD service
       NimBLERemoteService* svc = bleClient->getService(HUD_SVC);
